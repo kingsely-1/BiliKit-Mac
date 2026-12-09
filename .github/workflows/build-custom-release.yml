@@ -1,0 +1,73 @@
+name: Build Custom Release (arm64)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub macOS runner label"
+        required: false
+        default: "macos-26"
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+          - macos-latest
+
+permissions:
+  contents: read
+
+jobs:
+  build-arm64-release:
+    name: Build BiliKit.app (arm64 Release)
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*.app || true
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$LATEST_XCODE" ]; then
+            echo "Selecting $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
+          sw_vers
+          xcodebuild -version
+          xcrun swift --version
+
+      - name: Build BiliKitMac (arm64 Release)
+        run: |
+          xcodebuild \
+            -project BiliKitMac.xcodeproj \
+            -scheme BiliKitMac \
+            -configuration Release \
+            -derivedDataPath ./build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Ad-hoc sign and package BiliKit.app
+        run: |
+          APP_PATH="./build/Build/Products/Release/BiliKit.app"
+          test -d "$APP_PATH"
+          codesign --force --deep --sign - "$APP_PATH"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" BiliKit-arm64-custom.zip
+          ls -lh BiliKit-arm64-custom.zip
+
+      - name: Upload BiliKit.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BiliKit-arm64-custom
+          path: BiliKit-arm64-custom.zip
+          retention-days: 14
+          if-no-files-found: error

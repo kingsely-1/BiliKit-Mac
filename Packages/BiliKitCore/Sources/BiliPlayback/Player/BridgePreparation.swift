@@ -15,6 +15,27 @@ struct BridgePreparation: Sendable {
     let headers: [String: String]
     let subtitleSource: NativeSubtitleSource?
     let startPositionSeconds: Double?
+    let singleSessionHardwareDecode: Bool
+
+    init(
+        progressiveSource: ProgressivePlaybackSource?,
+        videos: [MediaRepresentation],
+        hdrVideos: [MediaRepresentation],
+        audioTracks: [SelectedPlaybackAudioTrack],
+        headers: [String: String],
+        subtitleSource: NativeSubtitleSource?,
+        startPositionSeconds: Double?,
+        singleSessionHardwareDecode: Bool = false
+    ) {
+        self.progressiveSource = progressiveSource
+        self.videos = videos
+        self.hdrVideos = hdrVideos
+        self.audioTracks = audioTracks
+        self.headers = headers
+        self.subtitleSource = subtitleSource
+        self.startPositionSeconds = startPositionSeconds
+        self.singleSessionHardwareDecode = singleSessionHardwareDecode
+    }
 
     func replacingVideos(_ videos: [MediaRepresentation]) -> BridgePreparation {
         BridgePreparation(
@@ -24,7 +45,8 @@ struct BridgePreparation: Sendable {
             audioTracks: audioTracks,
             headers: headers,
             subtitleSource: subtitleSource,
-            startPositionSeconds: startPositionSeconds
+            startPositionSeconds: startPositionSeconds,
+            singleSessionHardwareDecode: singleSessionHardwareDecode
         )
     }
 
@@ -32,7 +54,10 @@ struct BridgePreparation: Sendable {
     ///
     /// 不设这个偏好时 AVPlayer 从不自动选 FLAC（实测，见 ARCHITECTURE）。无损组读取失败被丢掉时这个偏好没有可作用的对象，不影响播放。
     var variantPreferences: AVVariantPreferences {
-        audioTracks.contains { selected in
+        if singleSessionHardwareDecode {
+            return []
+        }
+        return audioTracks.contains { selected in
             selected.track.losslessRepresentation.map(selected.additionalRepresentations.contains)
                 ?? false
         } ? .scalabilityToLosslessAudio : []
@@ -48,7 +73,8 @@ struct BridgePreparation: Sendable {
                 audioTracks: audioTracks,
                 headers: headers,
                 subtitleSource: subtitleSource,
-                startPositionSeconds: startPositionSeconds
+                startPositionSeconds: startPositionSeconds,
+                singleSessionHardwareDecode: singleSessionHardwareDecode
             )
         }
     }

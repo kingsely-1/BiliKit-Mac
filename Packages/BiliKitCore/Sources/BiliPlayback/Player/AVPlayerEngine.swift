@@ -227,19 +227,41 @@ public final class AVPlayerEngine:
         switch request.media {
         case .dash(let manifest):
             progressiveSource = nil
-            videos = try manifest.selectedVideos().map {
+            let primaryVideos = try manifest.selectedVideos().map {
                 PlaybackSourceOrdering.applying(sourcePreference, to: $0)
             }
-            fallbackVideos = manifest.fallbackVideoRepresentations.map {
+            let avcFallbackVideos = manifest.fallbackVideoRepresentations.map {
                 PlaybackSourceOrdering.applying(sourcePreference, to: $0)
             }
             // `eligibleForHDRPlayback` 由系统按已连接的显示器与解码能力给出；App 的条件看不到它。
             let allowsHDR = preferences.allowsHDRVideo && AVPlayer.eligibleForHDRPlayback
-            hdrVideos = (allowsHDR ? manifest.hdrVideoCandidates : []).map {
+            let preferredHDRVideos = (allowsHDR ? manifest.hdrVideoCandidates : []).map {
                 PlaybackSourceOrdering.applying(sourcePreference, to: $0)
             }
+            switch preferences.videoCodecPreference {
+            case .auto:
+                videos = primaryVideos
+                fallbackVideos = avcFallbackVideos
+                hdrVideos = preferredHDRVideos
+            case .hevc:
+                videos = primaryVideos
+                fallbackVideos = []
+                hdrVideos = preferredHDRVideos
+            case .avc:
+                if !avcFallbackVideos.isEmpty {
+                    videos = avcFallbackVideos
+                    fallbackVideos = primaryVideos
+                    hdrVideos = []
+                } else {
+                    videos = primaryVideos
+                    fallbackVideos = []
+                    hdrVideos = []
+                }
+            }
             audioTracks = try manifest.selectedAudioTracks(
-                allowsLosslessAudio: preferences.allowsLosslessAudio
+                allowsLosslessAudio: preferences.singleSessionHardwareDecode
+                    ? false
+                    : preferences.allowsLosslessAudio
             )
         case .progressive(let source):
             progressiveSource = source
@@ -285,7 +307,8 @@ public final class AVPlayerEngine:
             audioTracks: audioTracks,
             headers: request.mediaHeaders,
             subtitleSource: subtitleSource,
-            startPositionSeconds: startPositionSeconds
+            startPositionSeconds: startPositionSeconds,
+            singleSessionHardwareDecode: preferences.singleSessionHardwareDecode
         )
 
         var rebuiltWithFallback = false

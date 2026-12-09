@@ -138,7 +138,8 @@ public struct DASHToHLSBridge: Sendable {
         audioTracks: [SelectedPlaybackAudioTrack],
         headers: [String: String],
         subtitleSource: NativeSubtitleSource?,
-        startPositionSeconds: Double? = nil
+        startPositionSeconds: Double? = nil,
+        singleSessionHardwareDecode: Bool = false
     ) async throws -> PreparedPlaybackAsset {
         guard !videos.isEmpty else {
             throw DASHToHLSBridgeError.missingVideoRepresentation
@@ -333,9 +334,28 @@ public struct DASHToHLSBridge: Sendable {
             var iFrameVariants: [HLSIFrameVariant] = []
             iFrameVariants.reserveCapacity(videoVariants.count + 1)
             // 有 HDR 档时每个视频档与 I-frame 行都写 `VIDEO-RANGE`，SDR 档写 `SDR`；没有时都不写。
-            let videoEntries: [(LoadedVideoVariant, VideoDynamicRangeMetadata?)] =
-                videoVariants.map { ($0, nil) }
-                + (hdrVariant.map { [($0.video, $0.metadata)] } ?? [])
+            // 单会话硬解兼容模式下只保留 1 档最高清晰度，防止 AVPlayer ABR 并发开第二个解码器撞 -12910。
+            let videoEntries: [(LoadedVideoVariant, VideoDynamicRangeMetadata?)]
+            if singleSessionHardwareDecode {
+                let bestSDR = videoVariants.max { lhs, rhs in
+                    if lhs.representation.id != rhs.representation.id {
+                        return lhs.representation.id < rhs.representation.id
+                    }
+                    return (lhs.representation.bandwidth ?? 0)
+                        < (rhs.representation.bandwidth ?? 0)
+                }
+                if let hdr = hdrVariant {
+                    videoEntries = [(hdr.video, hdr.metadata)]
+                } else if let bestSDR {
+                    videoEntries = [(bestSDR, nil)]
+                } else {
+                    videoEntries = []
+                }
+            } else {
+                videoEntries =
+                    videoVariants.map { ($0, nil) }
+                    + (hdrVariant.map { [($0.video, $0.metadata)] } ?? [])
+            }
             for (loadedVideo, dynamicRange) in videoEntries {
                 let videoRange =
                     hdrVariant == nil ? nil : (dynamicRange?.range ?? .sdr)
@@ -380,7 +400,8 @@ public struct DASHToHLSBridge: Sendable {
                     )
                 )
                 // 不独立的分段只是不提供快进预览，不让播放失败。
-                if videoIndex.index.hasIndependentSegments {
+                // 单会话硬解兼容模式下禁用 I-frame 副轨，避免拖动预览并发开第二个解码会话。
+                if !singleSessionHardwareDecode, videoIndex.index.hasIndependentSegments {
                     let iFramePlaylistPath = "video/\(video.id)-iframe.m3u8"
                     let iFramePlaylistURL = try server.url(
                         for: iFramePlaylistPath
@@ -407,6 +428,10 @@ public struct DASHToHLSBridge: Sendable {
                 }
             }
 
+            let effectiveAudioGroups =
+                singleSessionHardwareDecode ? Array(audioGroups.prefix(1)) : audioGroups
+            let effectiveIFrameVariants: [HLSIFrameVariant] =
+                singleSessionHardwareDecode ? [] : iFrameVariants
             let mediaRegistrationCount = registrations.count
             let masterPlaylist: String
             let localizedSubtitleCatalog: [NativeSubtitleCatalogEntry]
@@ -420,9 +445,9 @@ public struct DASHToHLSBridge: Sendable {
                 )
                 masterPlaylist = try masterPlaylistBuilder.build(
                     videoVariants: variants,
-                    audioGroups: audioGroups,
+                    audioGroups: effectiveAudioGroups,
                     subtitleRenditions: subtitleRenditions,
-                    iFrameVariants: iFrameVariants,
+                    iFrameVariants: effectiveIFrameVariants,
                     localizedRenditionNamesURI: localizedRenditionNamesURL,
                     startOffsetSeconds: startPositionSeconds
                 )
@@ -433,8 +458,8 @@ public struct DASHToHLSBridge: Sendable {
                 registrations.removeSubrange(mediaRegistrationCount...)
                 masterPlaylist = try masterPlaylistBuilder.build(
                     videoVariants: variants,
-                    audioGroups: audioGroups,
-                    iFrameVariants: iFrameVariants,
+                    audioGroups: effectiveAudioGroups,
+                    iFrameVariants: effectiveIFrameVariants,
                     localizedRenditionNamesURI: localizedRenditionNamesURL,
                     startOffsetSeconds: startPositionSeconds
                 )

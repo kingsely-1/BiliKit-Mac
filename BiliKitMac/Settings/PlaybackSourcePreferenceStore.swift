@@ -96,19 +96,39 @@ extension BilivideoRoute {
     }
 }
 
-/// 一次读写的播放偏好整体：线路选择、“HDR 视频”与“无损音频”开关；`defaults` 是没有存过或读到损坏值
-/// 时的回退。
+/// 一次读写的播放偏好整体：线路选择、“HDR 视频”、“无损音频”、“单会话硬解兼容模式”与首选视频编码；
+/// `defaults` 是没有存过或读到损坏值时的回退。
 struct PlaybackSourcePreferenceRecord: Sendable, Equatable {
     static let defaults = Self(
         selection: .serverDefault,
         hdrVideoEnabled: true,
-        losslessAudioEnabled: false
+        losslessAudioEnabled: false,
+        singleSessionHardwareDecodeEnabled: true,
+        videoCodecPreference: .auto
     )
     var selection: PlaybackSourceSelection
     /// 默认开：只有窗口所在屏幕能显示 HDR 等条件都满足时才会真的加入 HDR 档（见 `PlaybackHDREnvironment`）。
     var hdrVideoEnabled: Bool
     /// 默认关：无损音频约 3.4 Mbps、AVPlayer 选中后会大量预取，只给明确想要的人。
     var losslessAudioEnabled: Bool
+    /// 默认开：收敛 master.m3u8 为单视频档、单音频组并禁用 I-frame 副轨，适配单会话硬件解码驱动。
+    var singleSessionHardwareDecodeEnabled: Bool
+    /// 首选视频编码格式：默认自动（优先 HEVC，失败回退 AVC）。
+    var videoCodecPreference: PlaybackVideoCodecPreference
+
+    init(
+        selection: PlaybackSourceSelection,
+        hdrVideoEnabled: Bool,
+        losslessAudioEnabled: Bool,
+        singleSessionHardwareDecodeEnabled: Bool = true,
+        videoCodecPreference: PlaybackVideoCodecPreference = .auto
+    ) {
+        self.selection = selection
+        self.hdrVideoEnabled = hdrVideoEnabled
+        self.losslessAudioEnabled = losslessAudioEnabled
+        self.singleSessionHardwareDecodeEnabled = singleSessionHardwareDecodeEnabled
+        self.videoCodecPreference = videoCodecPreference
+    }
 }
 
 /// 播放偏好的持久化 port：`load` 不抛错，读不到或值损坏时返回
@@ -136,6 +156,9 @@ final class UserDefaultsPlaybackSourcePreferenceStore:
         static let selection = "playbackSourcePreference.selection"
         static let hdrVideoEnabled = "playback.hdrVideo.enabled"
         static let losslessAudioEnabled = "playback.losslessAudio.enabled"
+        static let singleSessionHardwareDecodeEnabled =
+            "playback.singleSessionHardwareDecode.enabled"
+        static let videoCodecPreference = "playback.videoCodec.preference"
         /// 已移除的响度均一化留下的开关：先后两版（可放大的实验开关、只压低的开关），读取时清掉残留。
         static let retiredKeys = [
             "playback.loudnessNormalization.enabled",
@@ -161,12 +184,20 @@ final class UserDefaultsPlaybackSourcePreferenceStore:
         {
             selection = stored
         }
+        let videoCodecPreference =
+            (defaults.object(forKey: Key.videoCodecPreference) as? String)
+            .flatMap(PlaybackVideoCodecPreference.init(rawValue:))
+            ?? fallback.videoCodecPreference
         return PlaybackSourcePreferenceRecord(
             selection: selection,
             hdrVideoEnabled: defaults.strictBool(forKey: Key.hdrVideoEnabled)
                 ?? fallback.hdrVideoEnabled,
             losslessAudioEnabled: defaults.strictBool(forKey: Key.losslessAudioEnabled)
-                ?? fallback.losslessAudioEnabled
+                ?? fallback.losslessAudioEnabled,
+            singleSessionHardwareDecodeEnabled: defaults.strictBool(
+                forKey: Key.singleSessionHardwareDecodeEnabled
+            ) ?? fallback.singleSessionHardwareDecodeEnabled,
+            videoCodecPreference: videoCodecPreference
         )
     }
 
@@ -175,5 +206,10 @@ final class UserDefaultsPlaybackSourcePreferenceStore:
         defaults.set(record.selection.rawValue, forKey: Key.selection)
         defaults.set(record.hdrVideoEnabled, forKey: Key.hdrVideoEnabled)
         defaults.set(record.losslessAudioEnabled, forKey: Key.losslessAudioEnabled)
+        defaults.set(
+            record.singleSessionHardwareDecodeEnabled,
+            forKey: Key.singleSessionHardwareDecodeEnabled
+        )
+        defaults.set(record.videoCodecPreference.rawValue, forKey: Key.videoCodecPreference)
     }
 }

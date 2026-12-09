@@ -179,6 +179,18 @@ final class AppSettingsModel {
         set { update { $0.losslessAudioEnabled = newValue } }
     }
 
+    /// “单会话硬解兼容模式”开关；只影响之后新开始的播放。
+    var singleSessionHardwareDecodeEnabled: Bool {
+        get { record.singleSessionHardwareDecodeEnabled }
+        set { update { $0.singleSessionHardwareDecodeEnabled = newValue } }
+    }
+
+    /// 首选视频编码格式；只影响之后新开始的播放。
+    var videoCodecPreference: PlaybackVideoCodecPreference {
+        get { record.videoCodecPreference }
+        set { update { $0.videoCodecPreference = newValue } }
+    }
+
     private func update(_ change: (inout PlaybackSourcePreferenceRecord) -> Void) {
         var updated = record
         change(&updated)

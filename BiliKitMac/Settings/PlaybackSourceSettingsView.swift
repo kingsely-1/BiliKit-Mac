@@ -14,6 +14,26 @@ struct PlaybackSourceSettingsView: View {
 
     var body: some View {
         Form {
+            Section("解码") {
+                Toggle("单会话硬解兼容模式", isOn: $model.singleSessionHardwareDecodeEnabled)
+                Text(
+                    "只输出单档最高清晰度视频、单音频组并禁用快进 I 帧预览副轨，避免 AVPlayer 自动切档时并发创建第二个硬件解码会话（适用于 Sm8750Video 等单会话硬解驱动，防止触发 -12910 掉回 CPU 软解）。改动只影响之后新开始的播放。"
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+                Picker("首选视频编码", selection: videoCodecPreference) {
+                    Text("自动（优先 HEVC）").tag(PlaybackVideoCodecPreference.auto)
+                    Text("优先 HEVC (H.265)").tag(PlaybackVideoCodecPreference.hevc)
+                    Text("优先 AVC (H.264)").tag(PlaybackVideoCodecPreference.avc)
+                }
+                Text(
+                    "BiliKit 的 AVPlayer 播放桥支持 HEVC 与 AVC 两种编码。“优先 AVC”会在视频提供 H.264 轨时强制使用 H.264（并跳过仅支持 HEVC 的 HDR 档）；“优先 HEVC”不会自动回退到 AVC。改动只影响之后新开始的播放。"
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+
             Section("视频") {
                 Toggle("HDR 视频", isOn: $model.hdrVideoEnabled)
                 Text(
@@ -117,6 +137,13 @@ struct PlaybackSourceSettingsView: View {
 
     private var selection: Binding<PlaybackSourceSelection> {
         Binding(get: { model.selection }, set: { model.selection = $0 })
+    }
+
+    private var videoCodecPreference: Binding<PlaybackVideoCodecPreference> {
+        Binding(
+            get: { model.videoCodecPreference },
+            set: { model.videoCodecPreference = $0 }
+        )
     }
 
     private var benchmarkSampleCount: Binding<Int> {

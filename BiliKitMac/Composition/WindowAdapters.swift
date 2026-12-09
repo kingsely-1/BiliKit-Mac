@@ -130,7 +130,9 @@ extension WindowAdapters {
                 PlaybackLoadPreferences(
                     sourcePreference: settings.playbackSourcePreference,
                     allowsHDRVideo: settings.hdrVideoEnabled && hdrEnvironment.allowsHDR,
-                    allowsLosslessAudio: settings.losslessAudioEnabled
+                    allowsLosslessAudio: settings.losslessAudioEnabled,
+                    singleSessionHardwareDecode: settings.singleSessionHardwareDecodeEnabled,
+                    videoCodecPreference: settings.videoCodecPreference
                 )
             }
         )
