@@ -32,7 +32,7 @@ struct KeychainAccountCredentialStore: AccountCredentialStoring, Sendable {
 
     private let operations: any KeychainOperating
 
-    init(operations: any KeychainOperating = SystemKeychainOperations()) {
+    init(operations: any KeychainOperating = LocalFileKeychainOperations()) {
         self.operations = operations
     }
 
@@ -126,6 +126,105 @@ protocol KeychainOperating: Sendable {
         attributes: [String: Any]
     ) -> OSStatus
     func delete(_ query: [String: Any]) -> OSStatus
+}
+
+/// 本地私有文件凭据存储实现，用于无正式 Apple 签名的自编译版本替代 Data Protection Keychain。
+///
+/// 凭据以 `0600` 权限原子写入 `~/Library/Application Support/BiliKit/web-credential.dat`（目录 `0700`）。
+struct LocalFileKeychainOperations: KeychainOperating, Sendable {
+    private static let lock = NSLock()
+
+    func copyMatching(_ query: [String: Any]) -> (OSStatus, Data?) {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        do {
+            let url = try Self.credentialFileURL(createDirectory: false)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                return (errSecItemNotFound, nil)
+            }
+            let data = try Data(contentsOf: url)
+            return (errSecSuccess, data)
+        } catch {
+            return (errSecIO, nil)
+        }
+    }
+
+    func add(_ attributes: [String: Any]) -> OSStatus {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        guard let data = attributes[kSecValueData as String] as? Data else {
+            return errSecParam
+        }
+        do {
+            let url = try Self.credentialFileURL(createDirectory: true)
+            if FileManager.default.fileExists(atPath: url.path) {
+                return errSecDuplicateItem
+            }
+            try Self.writePrivateFile(data, to: url)
+            return errSecSuccess
+        } catch {
+            return errSecIO
+        }
+    }
+
+    func update(
+        query: [String: Any],
+        attributes: [String: Any]
+    ) -> OSStatus {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        guard let data = attributes[kSecValueData as String] as? Data else {
+            return errSecParam
+        }
+        do {
+            let url = try Self.credentialFileURL(createDirectory: true)
+            try Self.writePrivateFile(data, to: url)
+            return errSecSuccess
+        } catch {
+            return errSecIO
+        }
+    }
+
+    func delete(_ query: [String: Any]) -> OSStatus {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        do {
+            let url = try Self.credentialFileURL(createDirectory: false)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                return errSecItemNotFound
+            }
+            try FileManager.default.removeItem(at: url)
+            return errSecSuccess
+        } catch {
+            return errSecIO
+        }
+    }
+
+    private static func credentialFileURL(createDirectory: Bool) throws -> URL {
+        let appSupport = try FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: createDirectory
+        )
+        let directory = appSupport.appendingPathComponent("BiliKit", isDirectory: true)
+        if createDirectory {
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        }
+        return directory.appendingPathComponent("web-credential.dat", isDirectory: false)
+    }
+
+    private static func writePrivateFile(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: url.path
+        )
+    }
 }
 
 /// `KeychainOperating` 的系统实现，逐个转发到 `SecItemCopyMatching`／`Add`／`Update`／`Delete`。
