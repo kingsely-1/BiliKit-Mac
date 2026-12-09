@@ -5,6 +5,7 @@ import BiliModels
 import BiliPlayback
 import BiliVideoCollectionUI
 import BiliVideoDetailFeature
+import QuartzCore
 import SwiftUI
 
 /// 把唯一 `AVPlayer` 宿主与弹幕 overlay 组合为稳定的播放 surface。
@@ -681,6 +682,17 @@ final class NativePlayerHostView: AVPlayerView {
                 view.bottomAnchor.constraint(equalTo: contentOverlayView.bottomAnchor)
             ])
         }
+        let keepCompositeView = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        keepCompositeView.wantsLayer = true
+        keepCompositeView.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.01).cgColor
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 0.8
+        pulse.toValue = 1.0
+        pulse.duration = 2.0
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        keepCompositeView.layer?.add(pulse, forKey: "keepComposite")
+        contentOverlayView.addSubview(keepCompositeView)
     }
 
     private func beginMomentaryPlaybackRate(
